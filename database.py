@@ -109,8 +109,16 @@ def get_expenses(
         params.append(end_date)
 
     if title:
-        query += " AND LOWER(title) LIKE ?"
-        params.append(f"%{title.lower()}%")
+        # Escape LIKE wildcards so '%' and '_' in the search text match literally.
+        # Backslash is escaped first because it is the escape character itself.
+        escaped = (
+            title.lower()
+            .replace("\\", "\\\\")
+            .replace("%", "\\%")
+            .replace("_", "\\_")
+        )
+        query += " AND LOWER(title) LIKE ? ESCAPE '\\'"
+        params.append(f"%{escaped}%")
 
     query += " ORDER BY date DESC, id DESC"
 
