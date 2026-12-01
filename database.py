@@ -4,6 +4,7 @@ Handles SQLite connection management, schema initialization, and all
 parameterized CRUD, filtering, and monthly aggregation queries.
 """
 
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import os
 import sqlite3
@@ -27,12 +28,16 @@ def _current_timestamp():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+@contextmanager
 def get_connection(db_path=DEFAULT_DB_PATH):
-    """Open a SQLite connection with dictionary-like row access."""
+    """Yield a SQLite connection with row access and close it on exit."""
     os.makedirs(os.path.dirname(db_path), exist_ok=True)
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
-    return conn
+    try:
+        yield conn
+    finally:
+        conn.close()
 
 
 def init_db(db_path=DEFAULT_DB_PATH):
