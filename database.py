@@ -1,7 +1,13 @@
 """Database module for SpendWise – Personal Expense Tracker.
 
-Handles SQLite connection management, schema initialization, and all
+Handles connection management, schema initialization, and all
 parameterized CRUD, filtering, and monthly aggregation queries.
+
+Storage backend:
+- If ``DATABASE_URL`` (or ``POSTGRES_URL``) is set, PostgreSQL is used
+  (e.g. Neon on Vercel).
+- Otherwise SQLite is used at ``instance/expenses.db`` for local development.
+  On Vercel without a database URL, SQLite falls back to ``/tmp`` (temporary).
 """
 
 from contextlib import contextmanager
@@ -11,7 +17,24 @@ import sqlite3
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 INSTANCE_DIR = os.path.join(BASE_DIR, "instance")
-DEFAULT_DB_PATH = os.path.join(INSTANCE_DIR, "expenses.db")
+
+DATABASE_URL = os.environ.get("DATABASE_URL") or os.environ.get("POSTGRES_URL")
+USE_POSTGRES = bool(DATABASE_URL)
+
+if os.environ.get("VERCEL") and not USE_POSTGRES:
+    # Vercel's filesystem is read-only except /tmp, which is wiped on restart.
+    DEFAULT_DB_PATH = "/tmp/expenses.db"
+else:
+    DEFAULT_DB_PATH = os.path.join(INSTANCE_DIR, "expenses.db")
+
+if USE_POSTGRES:
+    import psycopg
+    from psycopg.rows import dict_row
+
+    # Database error types the Flask app should turn into a safe 500 response.
+    DB_ERRORS = (sqlite3.Error, psycopg.Error)
+else:
+    DB_ERRORS = (sqlite3.Error,)
 
 VALID_CATEGORIES = (
     "Food",
@@ -28,12 +51,20 @@ def _current_timestamp():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _sql(query):
+    """Adapt '?' placeholders to the active driver ('%s' for PostgreSQL)."""
+    return query.replace("?", "%s") if USE_POSTGRES else query
+
+
 @contextmanager
 def get_connection(db_path=DEFAULT_DB_PATH):
-    """Yield a SQLite connection with row access and close it on exit."""
-    os.makedirs(os.path.dirname(db_path), exist_ok=True)
-    conn = sqlite3.connect(db_path)
-    conn.row_factory = sqlite3.Row
+    """Yield a database connection with dict-style row access and close it on exit."""
+    if USE_POSTGRES:
+        conn = psycopg.connect(DATABASE_URL, row_factory=dict_row)
+    else:
+        os.makedirs(os.path.dirname(db_path), exist_ok=True)
+        conn = sqlite3.connect(db_path)
+        conn.row_factory = sqlite3.Row
     try:
         yield conn
     finally:
@@ -42,13 +73,20 @@ def get_connection(db_path=DEFAULT_DB_PATH):
 
 def init_db(db_path=DEFAULT_DB_PATH):
     """Create the expenses table and helpful indexes if they do not exist."""
+    if USE_POSTGRES:
+        id_column = "id SERIAL PRIMARY KEY"
+        amount_type = "DOUBLE PRECISION"
+    else:
+        id_column = "id INTEGER PRIMARY KEY AUTOINCREMENT"
+        amount_type = "REAL"
+
     with get_connection(db_path) as conn:
         conn.execute(
-            """
+            f"""
             CREATE TABLE IF NOT EXISTS expenses (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                {id_column},
                 title TEXT NOT NULL,
-                amount REAL NOT NULL,
+                amount {amount_type} NOT NULL,
                 category TEXT NOT NULL,
                 date TEXT NOT NULL,
                 note TEXT,
@@ -67,7 +105,7 @@ def init_db(db_path=DEFAULT_DB_PATH):
 
 
 def _row_to_dict(row):
-    """Convert an sqlite3.Row into a plain Python dictionary."""
+    """Convert a database row into a plain Python dictionary."""
     if row is None:
         return None
     return {
@@ -123,7 +161,7 @@ def get_expenses(
     query += " ORDER BY date DESC, id DESC"
 
     with get_connection(db_path) as conn:
-        rows = conn.execute(query, params).fetchall()
+        rows = conn.execute(_sql(query), params).fetchall()
         return [_row_to_dict(row) for row in rows]
 
 
@@ -131,31 +169,36 @@ def get_expense_by_id(expense_id, db_path=DEFAULT_DB_PATH):
     """Fetch a single expense record by its primary key ID."""
     with get_connection(db_path) as conn:
         row = conn.execute(
-            """
-            SELECT id, title, amount, category, date, note, created_at, updated_at
-            FROM expenses
-            WHERE id = ?
-            """,
+            _sql(
+                """
+                SELECT id, title, amount, category, date, note, created_at, updated_at
+                FROM expenses
+                WHERE id = ?
+                """
+            ),
             (expense_id,),
         ).fetchone()
         return _row_to_dict(row)
 
 
 def create_expense(title, amount, category, date, note="", db_path=DEFAULT_DB_PATH):
-    """Insert a new expense into SQLite and return the created record."""
+    """Insert a new expense and return the created record."""
     now = _current_timestamp()
     clean_note = note.strip() if note else ""
+    insert_sql = """
+        INSERT INTO expenses (title, amount, category, date, note, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+    """
+    params = (title, amount, category, date, clean_note, now, now)
 
     with get_connection(db_path) as conn:
-        cursor = conn.execute(
-            """
-            INSERT INTO expenses (title, amount, category, date, note, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-            """,
-            (title, amount, category, date, clean_note, now, now),
-        )
+        if USE_POSTGRES:
+            cursor = conn.execute(_sql(insert_sql + " RETURNING id"), params)
+            new_id = cursor.fetchone()["id"]
+        else:
+            cursor = conn.execute(insert_sql, params)
+            new_id = cursor.lastrowid
         conn.commit()
-        new_id = cursor.lastrowid
 
     return get_expense_by_id(new_id, db_path=db_path)
 
@@ -169,11 +212,13 @@ def update_expense(
 
     with get_connection(db_path) as conn:
         cursor = conn.execute(
-            """
-            UPDATE expenses
-            SET title = ?, amount = ?, category = ?, date = ?, note = ?, updated_at = ?
-            WHERE id = ?
-            """,
+            _sql(
+                """
+                UPDATE expenses
+                SET title = ?, amount = ?, category = ?, date = ?, note = ?, updated_at = ?
+                WHERE id = ?
+                """
+            ),
             (title, amount, category, date, clean_note, now, expense_id),
         )
         conn.commit()
@@ -186,7 +231,7 @@ def update_expense(
 def delete_expense(expense_id, db_path=DEFAULT_DB_PATH):
     """Delete an expense by ID. Returns True if a row was deleted, else False."""
     with get_connection(db_path) as conn:
-        cursor = conn.execute("DELETE FROM expenses WHERE id = ?", (expense_id,))
+        cursor = conn.execute(_sql("DELETE FROM expenses WHERE id = ?"), (expense_id,))
         conn.commit()
         return cursor.rowcount > 0
 
@@ -201,26 +246,30 @@ def get_monthly_summary(year_month=None, db_path=DEFAULT_DB_PATH):
 
     with get_connection(db_path) as conn:
         totals_row = conn.execute(
-            """
-            SELECT
-                COALESCE(SUM(amount), 0) AS total_amount,
-                COUNT(*) AS expense_count
-            FROM expenses
-            WHERE substr(date, 1, 7) = ?
-            """,
+            _sql(
+                """
+                SELECT
+                    COALESCE(SUM(amount), 0) AS total_amount,
+                    COUNT(*) AS expense_count
+                FROM expenses
+                WHERE substr(date, 1, 7) = ?
+                """
+            ),
             (year_month,),
         ).fetchone()
 
         category_rows = conn.execute(
-            """
-            SELECT
-                category,
-                COALESCE(SUM(amount), 0) AS total_amount,
-                COUNT(*) AS expense_count
-            FROM expenses
-            WHERE substr(date, 1, 7) = ?
-            GROUP BY category
-            """,
+            _sql(
+                """
+                SELECT
+                    category,
+                    COALESCE(SUM(amount), 0) AS total_amount,
+                    COUNT(*) AS expense_count
+                FROM expenses
+                WHERE substr(date, 1, 7) = ?
+                GROUP BY category
+                """
+            ),
             (year_month,),
         ).fetchall()
 

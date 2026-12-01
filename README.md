@@ -4,6 +4,8 @@ Track. Analyze. Manage Your Money.
 
 A lightweight full-stack personal expense management application built using Python, Flask, SQLite, HTML, CSS and JavaScript.
 
+**Live demo:** https://spendwise-expense-tracker-chi-seven.vercel.app (hosted on Vercel with a Neon PostgreSQL database, pre-loaded with sample data)
+
 ---
 
 ## 1. Project Overview
@@ -30,7 +32,9 @@ SpendWise is a lightweight personal expense management web application that enab
 
 - **Backend**: Python 3, Flask, Flask REST API, `sqlite3`
 - **Frontend**: HTML5, CSS3, Vanilla JavaScript, Fetch API, JSON
-- **Database**: SQLite (`instance/expenses.db`)
+- **Database**: SQLite (`instance/expenses.db`) locally; PostgreSQL (Neon, via `psycopg`) in production
+- **Hosting**: Vercel (Python serverless functions)
+- **Testing**: pytest, pytest-cov, Playwright (browser testing)
 - **Version Control**: Git & GitHub
 
 ## 5. Why Flask Was Selected
@@ -46,24 +50,33 @@ SpendWise is a lightweight personal expense management web application that enab
 - **Full SQL support**: supports parameterized queries, indexes, transactions, `GROUP BY`, and date filtering.
 - **Assessment-ready**: ideal for a single-user local application within a 2-hour coding test.
 
+> **Production note:** Vercel's serverless functions have no permanent disk, so a SQLite file there would be wiped on every restart. When a `DATABASE_URL` environment variable is present, `database.py` switches to PostgreSQL automatically; locally (no `DATABASE_URL`) it keeps using SQLite. The same SQL queries run on both. See [Deployment](#14-deployment-vercel--neon-postgresql).
+
 ## 7. Project Folder Structure
 
 ```text
 spendwise-expense-tracker/
 ├── app.py                  # Flask application and REST API endpoints
 ├── database.py             # SQLite initialization, CRUD, filtering, and aggregation
-├── requirements.txt        # Python dependencies (Flask)
+├── seed.py                 # Loads 23 sample expenses for demos (safe to re-run)
+├── requirements.txt        # Python dependencies (Flask, psycopg for PostgreSQL)
+├── requirements-dev.txt    # Test dependencies (pytest, pytest-cov)
 ├── README.md               # Project documentation
 ├── .gitignore              # Excludes venv, __pycache__, and *.db files
+├── .vercelignore           # Keeps venv, tests, and local database out of Vercel uploads
 ├── instance/
 │   └── expenses.db         # Auto-generated SQLite database (ignored by Git)
 ├── templates/
 │   └── index.html          # Main SpendWise dashboard page
-└── static/
-    ├── css/
-    │   └── style.css       # Responsive dashboard styling
-    └── js/
-        └── app.js          # Fetch API integration, DOM updates, and validation
+├── static/
+│   ├── favicon.svg         # Browser tab icon (₹ logo)
+│   ├── css/
+│   │   └── style.css       # Responsive dashboard styling
+│   └── js/
+│       └── app.js          # Fetch API integration, DOM updates, and validation
+└── tests/
+    ├── conftest.py         # Fixtures: Flask test client + temporary database
+    └── test_api.py         # 71 API tests (CRUD, validation, filters, summary, errors)
 ```
 
 ## 8. Installation Instructions
@@ -107,9 +120,79 @@ python app.py
 
 Then open your browser at: **http://127.0.0.1:5000**
 
-## 12. Database Schema
+## 12. Loading Sample Data
 
-SQLite database file: `instance/expenses.db`
+To fill the dashboard with realistic demo expenses (23 records across October–December 2026, covering all six categories):
+
+```bash
+python seed.py
+```
+
+The script is safe to run more than once: an expense is skipped if one with the same title and date already exists.
+
+## 13. Running Tests
+
+Install the test dependencies and run the suite:
+
+```bash
+pip install -r requirements-dev.txt
+python -m pytest tests -q
+```
+
+With branch coverage:
+
+```bash
+python -m pytest tests --cov=app --cov=database --cov-branch --cov-report=term-missing
+```
+
+- **71 tests**, all passing, with **99% line and branch coverage** (only the `if __name__ == "__main__"` startup lines are not covered).
+- Tests use Flask's `app.test_client()` against a **temporary SQLite file**, so your real `instance/expenses.db` is never touched.
+- Covered areas: create/update/delete, every validation rule (title length, zero/negative/`NaN`/`Infinity`/boolean amounts, invalid categories and dates, non-object bodies), list ordering, all filters alone and combined, monthly summary, invalid IDs, and the JSON `404`/`405`/`500` error handlers.
+
+**Browser (user-acceptance) testing:** the dashboard was also exercised end-to-end in Chrome with Playwright, covering 89 user-level checks (add, edit, cancel edit, delete with confirmation, every filter, summary updates, notifications, HTML/script injection safety, persistence after reload, and a 375px mobile layout). All passed both locally (SQLite) and on the live Vercel deployment (Neon PostgreSQL).
+
+## 14. Deployment (Vercel + Neon PostgreSQL)
+
+The app is deployed at **https://spendwise-expense-tracker-chi-seven.vercel.app**.
+
+**How it works**
+
+- Vercel detects the Flask `app` in `app.py` and runs it as a Python serverless function; no `vercel.json` is needed.
+- A free **Neon PostgreSQL** database is connected through the project's **Storage** tab, which adds `DATABASE_URL` (and related variables) to the project's environment.
+- `database.py` uses PostgreSQL whenever `DATABASE_URL` (or `POSTGRES_URL`) is set, and creates the `expenses` table automatically on first start.
+- `.vercelignore` keeps `venv/`, `tests/`, and the local `instance/` database out of the upload.
+
+**First-time setup**
+
+1. Install the Vercel CLI and log in:
+   ```bash
+   npm install -g vercel
+   vercel login
+   ```
+2. Deploy from the project folder (creates the Vercel project):
+   ```bash
+   vercel deploy --prod
+   ```
+3. In the Vercel dashboard, open the project → **Storage** → **Create Database** → **Neon** (Free plan, region `iad1` to match the default function region) → connect it to the project for all environments.
+4. Redeploy so the new environment variables take effect:
+   ```bash
+   vercel deploy --prod
+   ```
+5. (Optional) Load the sample data into the live database. Because Vercel stores the database credentials as *sensitive* values that cannot be downloaded, the simplest way is to post `seed.py`'s `SAMPLE_EXPENSES` to the live `POST /api/expenses` endpoint, or run `python seed.py` with `DATABASE_URL` set to the Neon connection string from the Neon console.
+
+**Updating the live site**
+
+The project is deployed from the CLI (not connected to GitHub), so pushing to GitHub does **not** redeploy automatically. After changing code, run:
+
+```bash
+vercel deploy --prod
+```
+
+To redeploy on every push instead, connect the repository with `vercel git connect` or in the project's **Settings → Git**.
+
+## 15. Database Schema
+
+SQLite database file: `instance/expenses.db` (local). In production the same table lives in Neon PostgreSQL, where `id` is `SERIAL PRIMARY KEY` and `amount` is `DOUBLE PRECISION`.
 
 Table: `expenses`
 
@@ -128,7 +211,7 @@ Indexes:
 - `idx_expenses_date` on `expenses (date DESC)`
 - `idx_expenses_category` on `expenses (category)`
 
-## 13. REST API Documentation
+## 16. REST API Documentation
 
 | Method | Endpoint | Description | Status Codes |
 | :--- | :--- | :--- | :--- |
@@ -138,7 +221,7 @@ Indexes:
 | `DELETE` | `/api/expenses/<id>` | Delete an existing expense | `200`, `400`, `404`, `500` |
 | `GET` | `/api/summary/monthly` | Current month total, count, and category breakdown | `200`, `400`, `500` |
 
-## 14. API Request and Response Examples
+## 17. API Request and Response Examples
 
 **Create Expense (`POST /api/expenses`):**
 
@@ -201,23 +284,24 @@ Error Response (`400 Bad Request`):
 }
 ```
 
-## 15. Frontend–Backend Communication
+## 18. Frontend–Backend Communication
 
 - Flask serves `templates/index.html` on `GET /`.
 - `static/js/app.js` uses the browser's `fetch()` API to send and receive JSON from `/api/expenses` and `/api/summary/monthly`.
 - After every create, update, or delete operation, the frontend refreshes both the filtered expense list and the monthly summary without reloading the page.
 
-## 16. Input Validation
+## 19. Input Validation
 
 - **Client-side (`app.js`)**: Checks required fields, positive finite amounts, valid categories, and valid `From`/`To` date ranges before sending requests.
 - **Server-side (`app.py`)**: Independently validates every field (rejecting empty titles, `0`/negative/`NaN`/`Infinity`/boolean amounts, invalid categories, invalid `YYYY-MM-DD` dates, `start_date > end_date`, and non-integer IDs).
+- **Title search (`database.py`)**: The `LIKE` wildcards `%` and `_` (and the escape character `\`) in the search text are escaped, so a search for `50%` matches only titles that literally contain "50%".
 
-## 17. Error Handling
+## 20. Error Handling
 
 - Centralized Flask `@app.errorhandler` handlers catch `sqlite3.Error`, `404`, `405`, and `500` errors and return clean JSON messages without exposing internal stack traces or database details.
 - Frontend `apiRequest()` checks `response.ok` and `payload.success`, displaying clear error banners to the user.
 
-## 18. GitHub Workflow
+## 21. GitHub Workflow
 
 Common Git commands used to maintain this repository:
 
@@ -246,7 +330,7 @@ Common Git commands used to maintain this repository:
   git pull origin main
   ```
 
-## 19. Completed Features
+## 22. Completed Features
 
 - Add Expense with validation and instant dashboard refresh
 - View All Expenses sorted newest-first with Indian Rupee (`₹`) formatting
@@ -254,13 +338,28 @@ Common Git commands used to maintain this repository:
 - Delete Expense with confirmation modal and missing-ID handling
 - Dynamic Current-Month Summary (total spending, count, category breakdown)
 - Multi-criteria backend SQL filtering (Category, From/To Date, Title search, Clear Filters)
+- Sample data loader (`seed.py`) for demos
+- Automated test suite (71 tests, 99% coverage) plus browser-based user-acceptance testing
+- Browser tab icon (favicon)
 
-## 20. Skipped Features and Reasons
+### Recent Updates
+
+- **Fixed:** the title search treated `%` and `_` as SQL wildcards, so searching `%` returned every expense. These characters are now matched literally.
+- **Fixed:** the missing favicon caused a `404` console error on every page load.
+- **Added:** `seed.py` sample data, `tests/` suite, and `requirements-dev.txt`.
+- **Added:** PostgreSQL support (used automatically when `DATABASE_URL` is set) and deployment to Vercel with a Neon database.
+
+## 23. Skipped Features and Reasons
 
 - **User authentication, charts library, CSV export**: Intentionally omitted to keep the application lightweight, dependency-minimal, and achievable within a 2-hour practical coding assessment.
 
-## 21. Known Limitations
+## 24. Known Limitations
 
-- Single-user local SQLite storage (no multi-user login).
+- Single-user application (no login): everyone who opens the live demo sees and can edit the same data.
 - Monthly summary displays the current calendar month by default (though `/api/summary/monthly?month=YYYY-MM` supports querying any month via API).
-- Automated browser UI testing requires Chrome DevTools MCP; backend API and SQLite persistence were verified via automated tests and live HTTP checks.
+- On Vercel the server clock is UTC, so for the first 5½ hours of a new month in India (00:00–05:30 IST) the live summary still shows the previous month.
+- Minor UI issues found during browser testing, not yet fixed:
+  - Entering a `From` date later than the `To` date shows an error, but the table keeps showing the previous results.
+  - On narrow (phone) screens, the Edit/Delete buttons are off to the right; the table must be scrolled sideways to reach them.
+  - Amounts with more than 2 decimal places (e.g. `0.001`) are accepted and stored, but display rounded (`₹0.00`).
+  - The delete confirmation dialog does not close with the `Esc` key.

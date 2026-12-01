@@ -229,8 +229,13 @@ def monthly_summary():
 
 @app.errorhandler(sqlite3.Error)
 def handle_database_error(_error):
-    """Return a safe 500 response if an unexpected SQLite error occurs."""
+    """Return a safe 500 response if an unexpected database error occurs."""
     return error_response("A database error occurred. Please try again.", 500)
+
+
+# Also cover PostgreSQL errors when running against Postgres (e.g. on Vercel).
+for _db_error in database.DB_ERRORS:
+    app.register_error_handler(_db_error, handle_database_error)
 
 
 @app.errorhandler(404)
