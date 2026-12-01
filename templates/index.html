@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SpendWise – Personal Expense Tracker</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+    <header class="app-header">
+        <div class="container header-inner">
+            <div class="brand">
+                <div class="brand-logo" aria-hidden="true">₹</div>
+                <div>
+                    <h1 class="brand-title">SpendWise</h1>
+                    <p class="brand-subtitle">Personal Expense Tracker &mdash; Track. Analyze. Manage Your Money.</p>
+                </div>
+            </div>
+            <div class="header-month-badge" id="current-month-label">Current Month</div>
+        </div>
+    </header>
+
+    <main class="container main-content">
+        <!-- Toast / Notification Banner -->
+        <div id="notification-banner" class="notification hidden" role="status" aria-live="polite">
+            <span id="notification-text"></span>
+            <button type="button" id="notification-close" class="notification-close" aria-label="Dismiss notification">&times;</button>
+        </div>
+
+        <!-- Monthly Summary Section -->
+        <section class="summary-section" aria-label="Monthly Summary">
+            <div class="summary-cards-top">
+                <article class="card summary-card summary-card-primary">
+                    <span class="summary-label">Total Spending This Month</span>
+                    <strong class="summary-value" id="monthly-total">₹0.00</strong>
+                    <span class="summary-hint" id="monthly-period-hint">Loading summary...</span>
+                </article>
+
+                <article class="card summary-card">
+                    <span class="summary-label">Expenses This Month</span>
+                    <strong class="summary-value" id="monthly-count">0</strong>
+                    <span class="summary-hint">Recorded transactions</span>
+                </article>
+            </div>
+
+            <article class="card category-summary-card">
+                <div class="card-header-row">
+                    <h2 class="section-title">Category-Wise Spending</h2>
+                    <span class="muted-text">Current Month Breakdown</span>
+                </div>
+                <div id="category-breakdown" class="category-breakdown-grid">
+                    <!-- Populated dynamically by app.js -->
+                </div>
+            </article>
+        </section>
+
+        <!-- Main Workspace: Form + Table -->
+        <section class="workspace-grid">
+            <!-- Expense Form -->
+            <article class="card form-card">
+                <h2 class="section-title" id="form-heading">Add Expense</h2>
+                <form id="expense-form" novalidate>
+                    <input type="hidden" id="expense-id" value="">
+
+                    <div class="form-group">
+                        <label for="title">Title <span class="required">*</span></label>
+                        <input
+                            type="text"
+                            id="title"
+                            name="title"
+                            maxlength="200"
+                            placeholder="e.g., Coffee at Starbucks"
+                            required
+                        >
+                    </div>
+
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="amount">Amount (₹) <span class="required">*</span></label>
+                            <input
+                                type="number"
+                                id="amount"
+                                name="amount"
+                                step="0.01"
+                                min="0.01"
+                                placeholder="0.00"
+                                required
+                            >
+                        </div>
+
+                        <div class="form-group">
+                            <label for="category">Category <span class="required">*</span></label>
+                            <select id="category" name="category" required>
+                                <option value="">Select category</option>
+                                <option value="Food">Food</option>
+                                <option value="Transport">Transport</option>
+                                <option value="Shopping">Shopping</option>
+                                <option value="Bills">Bills</option>
+                                <option value="Entertainment">Entertainment</option>
+                                <option value="Other">Other</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="date">Date <span class="required">*</span></label>
+                        <input type="date" id="date" name="date" required>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="note">Note <span class="muted-text">(Optional)</span></label>
+                        <textarea
+                            id="note"
+                            name="note"
+                            rows="3"
+                            placeholder="Add any extra details..."
+                        ></textarea>
+                    </div>
+
+                    <div class="form-actions">
+                        <button type="submit" id="submit-btn" class="btn btn-primary">Add Expense</button>
+                        <button type="button" id="cancel-edit-btn" class="btn btn-secondary hidden">Cancel Edit</button>
+                    </div>
+                </form>
+            </article>
+
+            <!-- Filters and Expense Table -->
+            <div class="records-column">
+                <article class="card filters-card">
+                    <div class="card-header-row">
+                        <h2 class="section-title">Filter Expenses</h2>
+                        <button type="button" id="clear-filters-btn" class="btn btn-ghost">Clear Filters</button>
+                    </div>
+                    <div class="filters-grid">
+                        <div class="form-group">
+                            <label for="filter-category">Category</label>
+                            <select id="filter-category">
+                                <option value="All">All Categories</option>
+                                <option value="Food">Food</option>
+                                <option value="Transport">Transport</option>
+                                <option value="Shopping">Shopping</option>
+                                <option value="Bills">Bills</option>
+                                <option value="Entertainment">Entertainment</option>
+                                <option value="Other">Other</option>
+                            </select>
+                        </div>
+
+                        <div class="form-group">
+                            <label for="filter-start-date">From Date</label>
+                            <input type="date" id="filter-start-date">
+                        </div>
+
+                        <div class="form-group">
+                            <label for="filter-end-date">To Date</label>
+                            <input type="date" id="filter-end-date">
+                        </div>
+
+                        <div class="form-group">
+                            <label for="filter-title">Search Title</label>
+                            <input
+                                type="search"
+                                id="filter-title"
+                                placeholder="Search by title..."
+                            >
+                        </div>
+                    </div>
+                </article>
+
+                <article class="card table-card">
+                    <div class="card-header-row">
+                        <h2 class="section-title">All Expenses</h2>
+                        <span id="expenses-count-badge" class="count-pill">0 items</span>
+                    </div>
+
+                    <div id="loading-indicator" class="loading-indicator hidden">
+                        Loading expenses...
+                    </div>
+
+                    <div id="empty-state" class="empty-state hidden">
+                        <p class="empty-title" id="empty-state-title">No expenses recorded yet</p>
+                        <p class="empty-subtitle" id="empty-state-subtitle">
+                            Use the form on the left to add your first expense.
+                        </p>
+                    </div>
+
+                    <div class="table-responsive" id="table-container">
+                        <table class="expense-table">
+                            <thead>
+                                <tr>
+                                    <th>Title</th>
+                                    <th>Amount</th>
+                                    <th>Category</th>
+                                    <th>Date</th>
+                                    <th>Note</th>
+                                    <th class="actions-col">Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody id="expenses-tbody">
+                                <!-- Populated dynamically by app.js -->
+                            </tbody>
+                        </table>
+                    </div>
+                </article>
+            </div>
+        </section>
+    </main>
+
+    <!-- Delete Confirmation Modal -->
+    <div id="delete-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="delete-modal-title">
+        <div class="modal-card">
+            <h3 id="delete-modal-title" class="modal-title">Delete Expense</h3>
+            <p id="delete-modal-message" class="modal-message">
+                Are you sure you want to delete this expense? This action cannot be undone.
+            </p>
+            <div class="modal-actions">
+                <button type="button" id="confirm-delete-btn" class="btn btn-danger">Delete</button>
+                <button type="button" id="cancel-delete-btn" class="btn btn-secondary">Cancel</button>
+            </div>
+        </div>
+    </div>
+
+    <script src="{{ url_for('static', filename='js/app.js') }}"></script>
+</body>
+</html>
